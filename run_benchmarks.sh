@@ -32,6 +32,19 @@ if [[ ! -d "$DATASET_DIR" ]]; then
     exit 1
 fi
 
+shopt -s nullglob
+DATASET_FILES=("$DATASET_DIR"/*.txt)
+shopt -u nullglob
+
+if (( ${#DATASET_FILES[@]} == 0 )); then
+    echo "Error: No *.txt datasets found under '$DATASET_DIR'." >&2
+    exit 1
+fi
+
+IFS=$'\n'
+DATASET_FILES=($(printf '%s\n' "${DATASET_FILES[@]}" | sort))
+unset IFS
+
 PMEM_MODE="dir"
 if [[ -d "$PMEM_INPUT" ]]; then
     PMEM_MODE="dir"
@@ -58,27 +71,8 @@ fi
 mkdir -p "$PMEM_DIR"
 mkdir -p "$(dirname "$OUTPUT_FILE")"
 
-FACEBOOK_DATA="$DATASET_DIR/facebook_combined.txt"
-ORKUT_DATA="$DATASET_DIR/com-orkut.ungraph.txt"
-
-for required_file in "$FACEBOOK_DATA" "$ORKUT_DATA"; do
-    if [[ ! -f "$required_file" ]]; then
-        echo "Error: Required dataset '$required_file' not found." >&2
-        exit 1
-    fi
-done
-
 BUILD_DIR="$PWD/build"
 mkdir -p "$BUILD_DIR"
-
-BFS_PMEM="$PMEM_DIR/bfs_graph.dat"
-if [[ "$PMEM_MODE" == "file" ]]; then
-    MICRO_PMEM="$PMEM_FILE"
-else
-    MICRO_PMEM="$PMEM_DIR/bench_file.dat"
-fi
-RECOVERY_PMEM="$PMEM_DIR/graph_snapshot.dat"
-WAMP_PMEM="$PMEM_DIR/write_bench.dat"
 
 : > "$OUTPUT_FILE"
 {
@@ -87,8 +81,9 @@ WAMP_PMEM="$PMEM_DIR/write_bench.dat"
     echo "Dataset   : $DATASET_DIR"
     echo "PMem Arg  : $PMEM_INPUT"
     echo "PMem Root : $PMEM_DIR"
-    echo "MicroFile : $MICRO_PMEM"
+    echo "Datasets  : ${#DATASET_FILES[@]} detected"
     echo "Output    : $OUTPUT_FILE"
+    printf '  - %s\n' "${DATASET_FILES[@]}"
     echo
 } >> "$OUTPUT_FILE"
 
@@ -112,24 +107,51 @@ run_and_log() {
     echo | tee -a "$OUTPUT_FILE"
 }
 
-compile_binary bfs.cpp "$BUILD_DIR/bfs_bench" \
-    "-DGRAPH_FILE=\"$FACEBOOK_DATA\"" \
-    "-DPMEM_PATH=\"$BFS_PMEM\""
+dataset_index=1
+for dataset_path in "${DATASET_FILES[@]}"; do
+    dataset_name=$(basename "$dataset_path")
+    dataset_stem=${dataset_name%.*}
+    dataset_safe=${dataset_stem//[^A-Za-z0-9._-]/_}
+    if [[ -z "$dataset_safe" ]]; then
+        dataset_safe="dataset_${dataset_index}"
+    fi
 
-compile_binary bench.cpp "$BUILD_DIR/pmem_microbench" \
-    "-DPMEM_PATH=\"$MICRO_PMEM\""
+    BFS_PMEM="$PMEM_DIR/${dataset_safe}_bfs_graph.dat"
+    RECOVERY_PMEM="$PMEM_DIR/${dataset_safe}_graph_snapshot.dat"
+    WAMP_PMEM="$PMEM_DIR/${dataset_safe}_write_bench.dat"
+    if [[ "$PMEM_MODE" == "file" ]]; then
+        MICRO_PMEM_TARGET="$PMEM_FILE"
+    else
+        MICRO_PMEM_TARGET="$PMEM_DIR/${dataset_safe}_bench_file.dat"
+    fi
 
-compile_binary recovery.cpp "$BUILD_DIR/recovery_bench" \
-    "-DGRAPH_TEXT_FILE=\"$FACEBOOK_DATA\"" \
-    "-DPMEM_BINARY_FILE=\"$RECOVERY_PMEM\""
+    {
+        echo "=== Dataset #$dataset_index : $dataset_name ==="
+        echo "Source     : $dataset_path"
+        echo
+    } >> "$OUTPUT_FILE"
 
-compile_binary w_amplification.cpp "$BUILD_DIR/write_amp_bench" \
-    "-DGRAPH_FILE=\"$ORKUT_DATA\"" \
-    "-DPMEM_PATH=\"$WAMP_PMEM\""
+    compile_binary bfs.cpp "$BUILD_DIR/bfs_bench" \
+        "-DGRAPH_FILE=\"$dataset_path\"" \
+        "-DPMEM_PATH=\"$BFS_PMEM\""
 
-run_and_log "Breadth-First Search" "$BUILD_DIR/bfs_bench"
-run_and_log "PMem vs DRAM Microbench" "$BUILD_DIR/pmem_microbench"
-run_and_log "Crash Recovery" "$BUILD_DIR/recovery_bench"
-run_and_log "Write Amplification" "$BUILD_DIR/write_amp_bench"
+    compile_binary bench.cpp "$BUILD_DIR/pmem_microbench" \
+        "-DPMEM_PATH=\"$MICRO_PMEM_TARGET\""
+
+    compile_binary recovery.cpp "$BUILD_DIR/recovery_bench" \
+        "-DGRAPH_TEXT_FILE=\"$dataset_path\"" \
+        "-DPMEM_BINARY_FILE=\"$RECOVERY_PMEM\""
+
+    compile_binary w_amplification.cpp "$BUILD_DIR/write_amp_bench" \
+        "-DGRAPH_FILE=\"$dataset_path\"" \
+        "-DPMEM_PATH=\"$WAMP_PMEM\""
+
+    run_and_log "Breadth-First Search ($dataset_name)" "$BUILD_DIR/bfs_bench"
+    run_and_log "PMem vs DRAM Microbench ($dataset_name)" "$BUILD_DIR/pmem_microbench"
+    run_and_log "Crash Recovery ($dataset_name)" "$BUILD_DIR/recovery_bench"
+    run_and_log "Write Amplification ($dataset_name)" "$BUILD_DIR/write_amp_bench"
+
+    ((dataset_index++))
+done
 
 echo "All benchmarks finished. Consolidated log: $OUTPUT_FILE"

@@ -23,7 +23,7 @@ build/                    # Auto-created binaries live here
 ## Requirements
 - **Hardware**: A DAX-capable persistent memory volume is ideal, but the code runs against regular files for development.
 - **Toolchain**: `g++` with C++17 support, `make` (optional), and [`libpmem` (PMDK)](https://pmem.io/pmdk/).
-- **Datasets**: The script expects at least the SNAP `facebook_combined` and `com-orkut` graphs.
+- **Datasets**: Drop one or more SNAP-style edge-list `.txt` files into `dataset/`; the runner picks up every `.txt` it finds.
 
 ### Dataset preparation
 ```bash
@@ -33,7 +33,7 @@ gunzip facebook_combined.txt.gz
 gunzip com-orkut.ungraph.txt.gz
 mv facebook_combined.txt com-orkut.ungraph.txt dataset/
 ```
-Add additional graphs (e.g., `com-lj`, `com-youtube`) if you want to extend the experiments.
+Add additional graphs (e.g., `com-lj`, `com-youtube`) if you want to extend the experiments—`run_benchmarks.sh` automatically sweeps every `.txt` present.
 
 ## Running the full suite
 Use `run_benchmarks.sh` to compile and execute every benchmark with consistent inputs and logging.
@@ -42,7 +42,7 @@ Use `run_benchmarks.sh` to compile and execute every benchmark with consistent i
 ./run_benchmarks.sh <dataset_dir> <pmem_path> [output_file]
 ```
 
-- `dataset_dir`: Folder containing `facebook_combined.txt` and `com-orkut.ungraph.txt`.
+- `dataset_dir`: Folder containing one or more `.txt` datasets (the script sorts and runs them all).
 - `pmem_path`: Either a PMem directory (recommended) or a single PMem file path. The script auto-detects which one you provided and stores intermediate artifacts there.
 - `output_file` (optional): Destination for the consolidated log. Defaults to `./benchmark_results.txt`.
 
@@ -52,9 +52,10 @@ Example:
 ```
 The script will:
 1. Verify datasets and PMem target paths.
-2. Compile all four benchmarks into `build/` (honoring `CXX`, `CXXFLAGS`, and `LDFLAGS` if you export them).
-3. Materialize per-benchmark data files on the PMem path (e.g., `bfs_graph.dat`).
-4. Execute each benchmark and append its stdout to the log file.
+2. Discover every `*.txt` in `dataset_dir`, logging the list.
+3. For each dataset, compile the four benchmarks with dataset-specific `-DGRAPH_*` paths (still honoring `CXX`, `CXXFLAGS`, and `LDFLAGS`).
+4. Materialize unique PMem artifact names per dataset (e.g., `<dataset>_bfs_graph.dat`).
+5. Execute each benchmark, tagging log sections with the dataset name and appending stdout to the consolidated file.
 
 ## Running benchmarks individually
 Each `*.cpp` file is standalone. For example, to rebuild and run the BFS benchmark manually:
