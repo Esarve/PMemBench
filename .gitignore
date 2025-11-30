@@ -1,1 +1,40 @@
 /build
+/dataset
+
+# Generated data files and logs
+*.dat
+benchmark_results.txt
+
+# Generic compiled objects
+*.o
+*.obj
+*.lo
+*.la
+*.a
+
+# Shared libraries
+*.so
+*.dylib
+*.dll
+
+# Executables / binaries
+*.exe
+*.out
+*.app
+*.bin
+a.out
+*.elf
+*.x
+*/*/a.out
+
+# macOS crash folders
+*.dSYM/
+bfs
+.gitignore
+.gitignore
+.gitignore
+recovery_bench
+write_amp_bench
+.gitignore
+bfs_bench
+pm_bench
