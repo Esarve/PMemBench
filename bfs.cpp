@@ -20,6 +20,10 @@
 #define PMEM_PATH "./bfs_graph.dat" // Local file for testing (change to /mnt/pmem0/... for real PMem)
 #endif
 
+#ifndef START_NODE
+#define START_NODE -1 // Auto-select a well-connected node by default
+#endif
+
 // Helper: Timer
 using Clock = std::chrono::high_resolution_clock;
 
@@ -86,6 +90,24 @@ void load_graph_file(const std::string& filename, std::vector<long>& h_offsets, 
     std::cout << "  Graph converted to CSR format successfully.\n" << std::endl;
 }
 
+// Picks the node with the highest degree so BFS starts from a well-connected vertex.
+int select_high_degree_start(const std::vector<long>& offsets) {
+    if (offsets.size() < 2) return -1;
+
+    long num_nodes = static_cast<long>(offsets.size()) - 1;
+    long best_degree = -1;
+    int best_node = -1;
+
+    for (long node = 0; node < num_nodes; ++node) {
+        long degree = offsets[node + 1] - offsets[node];
+        if (degree > best_degree) {
+            best_degree = degree;
+            best_node = static_cast<int>(node);
+        }
+    }
+    return best_node;
+}
+
 // --- 2. The BFS Algorithm ---
 // Works on ANY memory pointer (DRAM or PMem)
 long run_bfs(long num_nodes, const long* offsets, const int* targets, int start_node) {
@@ -122,7 +144,30 @@ long run_bfs(long num_nodes, const long* offsets, const int* targets, int start_
 
 // --- 3. Benchmark Driver ---
 void run_benchmarks(long n, const std::vector<long>& offsets, const std::vector<int>& targets) {
-    int start_node = 0; // Usually node 0 exists in SNAP datasets
+    auto has_neighbors = [&](int node) {
+        if (node < 0) return false;
+        long idx = static_cast<long>(node);
+        if (idx + 1 >= static_cast<long>(offsets.size())) return false;
+        return (offsets[idx + 1] - offsets[idx]) > 0;
+    };
+
+    int start_node = START_NODE;
+    if (!has_neighbors(start_node)) {
+        int fallback_node = select_high_degree_start(offsets);
+        if (fallback_node < 0) {
+            std::cerr << "Error: Graph appears to contain no edges; BFS benchmark cannot run." << std::endl;
+            return;
+        }
+
+        if (START_NODE >= 0) {
+            std::cerr << "Warning: Requested start node " << START_NODE
+                      << " has no outgoing edges. Falling back to node " << fallback_node << "." << std::endl;
+        }
+        start_node = fallback_node;
+    }
+
+    long start_degree = offsets[start_node + 1] - offsets[start_node];
+    std::cout << "Starting BFS from node " << start_node << " (degree " << start_degree << ")" << std::endl;
 
     // --- DRAM Test ---
     std::cout << "[DRAM Benchmark]" << std::endl;
